@@ -30,6 +30,8 @@ const (
 `
 )
 
+var chapterTitleReplacer = strings.NewReplacer("<i>", "", "</i>", "", "<em>", "", "</em>", "")
+
 func main() {
 	err := DoEverything()
 	if err != nil {
@@ -102,30 +104,27 @@ func DownloadFlashCardsForBook(language, book *MenuEntry) error {
 		if err != nil {
 			return err
 		}
-		// Make 1-digit numbers start with zero, so that alphabetical sorting works correctly.
-		if chapter.MenuTitle[1] == '.' {
-			chapter.MenuTitle = "0" + chapter.MenuTitle
+		chapterTitle := chapterTitleReplacer.Replace(chapter.MenuTitle)
+		// Pad single-digit chapter numbers so alphabetical sorting works correctly.
+		if len(chapterTitle) >= 2 && chapterTitle[0] >= '0' && chapterTitle[0] <= '9' && chapterTitle[1] == '.' {
+			chapterTitle = "0" + chapterTitle
 		}
-		// Strip html tags from the chapter title
-		chapter.MenuTitle = strings.ReplaceAll(chapter.MenuTitle, "<i>", "")
-		chapter.MenuTitle = strings.ReplaceAll(chapter.MenuTitle, "</i>", "")
 
-		fmt.Printf("Chapter: %v\n", chapter.MenuTitle)
+		fmt.Printf("Chapter: %v\n", chapterTitle)
+
+		forwardTitle, reverseTitle := chapterTitle, chapterTitle
+		if len(chapterTitle) >= 4 && chapterTitle[2:4] == ". " && language.MenuTitle != "" {
+			languageInitial := language.MenuTitle[:1]
+			forwardTitle = chapterTitle[:4] + "(" + languageInitial + "2E) " + chapterTitle[4:]
+			reverseTitle = chapterTitle[:4] + "(E2" + languageInitial + ") " + chapterTitle[4:]
+		}
 
 		// Write the flashcards to the file, one for Spanish to English and one for English to Spanish.
 		for _, card := range chapterCards {
-			title := chapter.MenuTitle
-			if chapter.MenuTitle[2:4] == ". " {
-				title = chapter.MenuTitle[0:4] + "(" + language.MenuTitle[0:1] + "2E) " + chapter.MenuTitle[4:]
-			}
-			fileOutput.WriteString(fmt.Sprintf("%s\t%s\t%s %s\n", card.SideA, card.SideB, book.MenuTitle, title))
+			fileOutput.WriteString(fmt.Sprintf("%s\t%s\t%s %s\n", card.SideA, card.SideB, book.MenuTitle, forwardTitle))
 		}
 		for _, card := range chapterCards {
-			title := chapter.MenuTitle
-			if chapter.MenuTitle[2:4] == ". " {
-				title = chapter.MenuTitle[0:4] + "(E2" + language.MenuTitle[0:1] + ") " + chapter.MenuTitle[4:]
-			}
-			fileOutput.WriteString(fmt.Sprintf("%s\t%s\t%s %s\n", card.SideB, card.SideA, book.MenuTitle, title))
+			fileOutput.WriteString(fmt.Sprintf("%s\t%s\t%s %s\n", card.SideB, card.SideA, book.MenuTitle, reverseTitle))
 		}
 	}
 	if fileOutput.Len() == len(FileStart) {
@@ -146,17 +145,19 @@ func DownloadFlashCardsForBook(language, book *MenuEntry) error {
 
 func GetChapterCards(chapter *MenuEntry) ([]*Card, error) {
 	fmt.Printf("  %+v\n", chapter.MenuTitle)
+	subChapters, err := GetMenuOptions(chapter.MenuID)
+	if err != nil {
+		return nil, err
+	}
+	// Study Mode can be present even when the chapter's FlashCardsAndQuiz flag is false.
+	flashCardMode := findMenuOption(subChapters, FlashCardsStudyMode)
+	if flashCardMode == nil && chapter.FlashCardsAndQuiz {
+		fmt.Printf("Chapter %s does not have flashcard mode\n", chapter.MenuTitle)
+		return nil, nil
+	}
+
 	var chapterCards []*Card
-	if chapter.FlashCardsAndQuiz {
-		// If this chapter is the bottom of the graph, get the flashcards.
-		flashCardMode, err := GetMenuOptionWithNames(chapter.MenuID, FlashCardsStudyMode)
-		if err != nil {
-			return nil, err
-		}
-		if flashCardMode == nil {
-			fmt.Printf("Chapter %s does not have flashcard mode", chapter.MenuTitle)
-			return nil, nil
-		}
+	if flashCardMode != nil {
 		cards, err := GetFlashCards(flashCardMode.MenuID)
 		if err != nil {
 			return nil, err
@@ -186,10 +187,6 @@ func GetChapterCards(chapter *MenuEntry) ([]*Card, error) {
 		}
 	} else {
 		// If this chapter has subchapters, get the flashcards for each subchapter.
-		subChapters, err := GetMenuOptions(chapter.MenuID)
-		if err != nil {
-			return nil, err
-		}
 		for _, subChapter := range subChapters {
 			subChapterCards, err := GetChapterCards(subChapter)
 			if err != nil {
@@ -223,14 +220,18 @@ func GetMenuOptionWithNames(parentID int, names ...string) (*MenuEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return findMenuOption(options, names...), nil
+}
+
+func findMenuOption(options []*MenuEntry, names ...string) *MenuEntry {
 	for _, option := range options {
 		for _, name := range names {
 			if option.MenuTitle == name {
-				return option, nil
+				return option
 			}
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 func GetFlashCards(menuID int) ([]*Card, error) {
